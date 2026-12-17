@@ -180,6 +180,12 @@ impl MmapVec {
         }
     }
 
+    /// File mappings require virtual memory support.
+    #[cfg(all(feature = "std", not(has_virtual_memory)))]
+    pub fn from_file(_file: File) -> Result<MmapVec> {
+        crate::bail!("not supported on this platform");
+    }
+
     /// Creates a new `MmapVec` which is the given `File` mmap'd into memory.
     ///
     /// This function will determine the file's size and map the full contents
@@ -189,7 +195,7 @@ impl MmapVec {
     /// The file is mapped into memory with a "private mapping" meaning that
     /// changes are not persisted back to the file itself and are only visible
     /// within this process.
-    #[cfg(feature = "std")]
+    #[cfg(all(feature = "std", has_virtual_memory))]
     pub fn from_file(file: File) -> Result<MmapVec> {
         let file = Arc::new(file);
         let mmap = Mmap::from_file(Arc::clone(&file))
