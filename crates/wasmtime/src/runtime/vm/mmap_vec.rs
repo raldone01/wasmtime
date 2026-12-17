@@ -191,11 +191,16 @@ impl MmapVec {
     /// within this process.
     #[cfg(feature = "std")]
     pub fn from_file(file: File) -> Result<MmapVec> {
-        let file = Arc::new(file);
-        let mmap = Mmap::from_file(Arc::clone(&file))
-            .with_context(move || format!("failed to create mmap for file {file:?}"))?;
-        let len = mmap.len();
-        Ok(MmapVec::new_mmap(mmap, len))
+        #[cfg(not(has_virtual_memory))]
+        crate::bail!("failed to create mmap for file {file:?} because virtual memory is disabled");
+        #[cfg(has_virtual_memory)]
+        {
+            let file = Arc::new(file);
+            let mmap = Mmap::from_file(Arc::clone(&file))
+                .with_context(move || format!("failed to create mmap for file {file:?}"))?;
+            let len = mmap.len();
+            Ok(MmapVec::new_mmap(mmap, len))
+        }
     }
 
     /// Makes the specified `range` within this `mmap` to be read/execute.
