@@ -261,6 +261,10 @@ mod enabled {
 
     impl Profiler for DefaultProfiler {
         fn start_pass(&self, pass: Pass) -> Box<dyn Any> {
+            // wasm32-unknown-unknown has no host clock, so Instant::now() panics.
+            if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+                return Box::new(());
+            }
             let prev = CURRENT_PASS.with(|p| p.replace(pass));
             log::debug!("timing: Starting {pass}, (during {prev})");
             Box::new(DefaultTimingToken {
