@@ -1,0 +1,46 @@
+test compile precise-output
+target pulley32
+
+function %atomic(i32, i64) -> i64 {
+block0(v0: i32, v1: i64):
+    atomic_store.i64 v1, v0
+    v2 = atomic_load.i64 v0
+    return v2
+}
+
+; VCode:
+; block0:
+;   xatomic_store64le_z x0, 0, x1 // trap=TrapCode(253)
+;   xatomic_load64le_z x0, x0, 0 // trap=TrapCode(253)
+;   ret
+;
+; Disassembled:
+; xatomic_store64le_z x0, 0, x1
+; xatomic_load64le_z x0, x0, 0
+; ret
+
+function %atomic_big(i32, i16) -> i16 {
+block0(v0: i32, v1: i16):
+    atomic_store.i16 big v1, v0
+    v2 = atomic_load.i16 big v0
+    return v2
+}
+
+; VCode:
+; block0:
+;   bswap32 x6, x1
+;   xshr32_u_u6 x8, x6, 16
+;   xatomic_store16le_z x0, 0, x8 // trap=TrapCode(253)
+;   xatomic_load16le_u32_z x6, x0, 0 // trap=TrapCode(253)
+;   bswap32 x8, x6
+;   xshr32_u_u6 x0, x8, 16
+;   ret
+;
+; Disassembled:
+; bswap32 x6, x1
+; xshr32_u_u6 x8, x6, 16
+; xatomic_store16le_z x0, 0, x8
+; xatomic_load16le_u32_z x6, x0, 0
+; bswap32 x8, x6
+; xshr32_u_u6 x0, x8, 16
+; ret

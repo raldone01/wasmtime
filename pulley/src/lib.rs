@@ -1414,6 +1414,23 @@ macro_rules! for_each_extended_op {
             vload128be_z = VLoad128BeZ { dst: VReg, addr: AddrZ };
             /// `*(ptr + offset) = src`
             vstore128be_z = Vstore128BeZ { addr: AddrZ, src: VReg };
+
+            /// Sequentially consistent 8-bit little-endian atomic load. Traps on null or misalignment.
+            xatomic_load8_u32_z = XAtomicLoad8U32Z { dst: XReg, addr: AddrZ };
+            /// Sequentially consistent 8-bit little-endian atomic store. Traps on null or misalignment.
+            xatomic_store8_z = XAtomicStore8Z { addr: AddrZ, src: XReg };
+            /// Sequentially consistent 16-bit little-endian atomic load. Traps on null or misalignment.
+            xatomic_load16le_u32_z = XAtomicLoad16LeU32Z { dst: XReg, addr: AddrZ };
+            /// Sequentially consistent 16-bit little-endian atomic store. Traps on null or misalignment.
+            xatomic_store16le_z = XAtomicStore16LeZ { addr: AddrZ, src: XReg };
+            /// Sequentially consistent 32-bit little-endian atomic load. Traps on null or misalignment.
+            xatomic_load32le_z = XAtomicLoad32LeZ { dst: XReg, addr: AddrZ };
+            /// Sequentially consistent 32-bit little-endian atomic store. Traps on null or misalignment.
+            xatomic_store32le_z = XAtomicStore32LeZ { addr: AddrZ, src: XReg };
+            /// Sequentially consistent 64-bit little-endian atomic load. Traps on null or misalignment.
+            xatomic_load64le_z = XAtomicLoad64LeZ { dst: XReg, addr: AddrZ };
+            /// Sequentially consistent 64-bit little-endian atomic store. Traps on null or misalignment.
+            xatomic_store64le_z = XAtomicStore64LeZ { addr: AddrZ, src: XReg };
         }
     };
 }

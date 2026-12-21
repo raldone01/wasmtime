@@ -527,6 +527,81 @@ fn xulteq32() {
 }
 
 #[test]
+#[cfg(target_has_atomic = "64")]
+fn atomic_load_store() {
+    let addr = AddrZ {
+        addr: x(0),
+        offset: 8,
+    };
+    let src = x(1);
+    let dst = x(2);
+    let value = 0xfedc_ba98_7654_3210_u64;
+    let cases: [(usize, Op, Op); 4] = [
+        (
+            1,
+            XAtomicStore8Z { addr, src }.into(),
+            XAtomicLoad8U32Z { addr, dst }.into(),
+        ),
+        (
+            2,
+            XAtomicStore16LeZ { addr, src }.into(),
+            XAtomicLoad16LeU32Z { addr, dst }.into(),
+        ),
+        (
+            4,
+            XAtomicStore32LeZ { addr, src }.into(),
+            XAtomicLoad32LeZ { addr, dst }.into(),
+        ),
+        (
+            8,
+            XAtomicStore64LeZ { addr, src }.into(),
+            XAtomicLoad64LeZ { addr, dst }.into(),
+        ),
+    ];
+    for (width, store, load) in cases {
+        let mut vm = Vm::new().unwrap();
+        let mut data = [u64::MAX; 2];
+        vm.state_mut()[x(0)].set_ptr(data.as_mut_ptr());
+        vm.state_mut()[src].set_u64(value);
+        vm.state_mut()[dst].set_u64(u64::MAX);
+        // SAFETY: The second word is aligned, writable and exclusively owned.
+        unsafe { run(&mut vm, &[store, load, Ret {}.into()]).unwrap() };
+        let mut expected = [0xff; 8];
+        expected[..width].copy_from_slice(&value.to_le_bytes()[..width]);
+        assert_eq!(data[0], u64::MAX);
+        assert_eq!(data[1].to_ne_bytes(), expected);
+        if width < 4 {
+            expected[width..4].fill(0);
+        }
+        assert_eq!(vm.state()[dst].get_u64(), u64::from_le_bytes(expected));
+    }
+}
+
+#[test]
+#[cfg(target_has_atomic = "32")]
+fn atomic_address_traps() {
+    let mut vm = Vm::new().unwrap();
+    let mut data = [0u32; 2];
+    let addr = AddrZ {
+        addr: x(0),
+        offset: 0,
+    };
+    for ptr in [
+        core::ptr::null_mut(),
+        data.as_mut_ptr().cast::<u8>().wrapping_add(1),
+    ] {
+        vm.state_mut()[x(0)].set_ptr(ptr);
+        let load = XAtomicLoad32LeZ { addr, dst: x(1) };
+        let store = XAtomicStore32LeZ { addr, src: x(1) };
+        // SAFETY: Both addresses must trap before the access takes place.
+        unsafe {
+            run(&mut vm, &[load.into(), Ret {}.into()]).unwrap_err();
+            run(&mut vm, &[store.into(), Ret {}.into()]).unwrap_err();
+        }
+    }
+}
+
+#[test]
 fn xload32le_o32() {
     let a = UnsafeCell::new([11u32.to_le(), 22u32.to_le()]);
     let b = UnsafeCell::new([33u32.to_le(), 44u32.to_le()]);

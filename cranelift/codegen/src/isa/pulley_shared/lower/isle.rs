@@ -276,6 +276,11 @@ where
         flags.trap_code().is_none()
     }
 
+    fn atomic_trap(&mut self, flags: MemFlagsData) -> TrapCode {
+        // For notrap accesses the address is valid and this trap is unreachable.
+        flags.trap_code().unwrap_or(TrapCode::HEAP_OUT_OF_BOUNDS)
+    }
+
     fn memflags_trapping(&mut self, flags: MemFlagsData) -> Option<TrapCode> {
         flags.trap_code()
     }

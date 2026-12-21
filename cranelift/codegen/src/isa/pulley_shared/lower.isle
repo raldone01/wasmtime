@@ -1796,6 +1796,43 @@
 
 (rule (lower (vconst (ty_vec128 _) (u128_from_constant a))) (pulley_vconst128 a))
 
+;; Sequentially consistent atomic accesses. Wasm checks alignment before
+;; lowering. Keep the trap code for faulting CLIF accesses.
+(rule (lower (atomic_load $I8 (mem_flags_data flags) addr))
+  (atomic_endian $I8 flags (pulley_xatomic_load8_u32_z (AddrZ.Base addr 0) (atomic_trap flags))))
+(rule (lower (atomic_store (mem_flags_data flags) src @ (value_type $I8) addr))
+  (side_effect (pulley_xatomic_store8_z (AddrZ.Base addr 0) (atomic_endian $I8 flags src) (atomic_trap flags))))
+(rule (lower (atomic_load $I16 (mem_flags_data flags) addr))
+  (atomic_endian $I16 flags (pulley_xatomic_load16le_u32_z (AddrZ.Base addr 0) (atomic_trap flags))))
+(rule (lower (atomic_store (mem_flags_data flags) src @ (value_type $I16) addr))
+  (side_effect (pulley_xatomic_store16le_z (AddrZ.Base addr 0) (atomic_endian $I16 flags src) (atomic_trap flags))))
+(rule (lower (atomic_load $I32 (mem_flags_data flags) addr))
+  (atomic_endian $I32 flags (pulley_xatomic_load32le_z (AddrZ.Base addr 0) (atomic_trap flags))))
+(rule (lower (atomic_store (mem_flags_data flags) src @ (value_type $I32) addr))
+  (side_effect (pulley_xatomic_store32le_z (AddrZ.Base addr 0) (atomic_endian $I32 flags src) (atomic_trap flags))))
+(rule (lower (atomic_load $I64 (mem_flags_data flags) addr))
+  (atomic_endian $I64 flags (pulley_xatomic_load64le_z (AddrZ.Base addr 0) (atomic_trap flags))))
+(rule (lower (atomic_store (mem_flags_data flags) src @ (value_type $I64) addr))
+  (side_effect (pulley_xatomic_store64le_z (AddrZ.Base addr 0) (atomic_endian $I64 flags src) (atomic_trap flags))))
+
+(decl atomic_endian (Type MemFlagsData XReg) XReg)
+(rule (atomic_endian _ flags x)
+  (if-let (Endianness.Little) (endianness flags))
+  x)
+(rule (atomic_endian $I8 flags x)
+  (if-let (Endianness.Big) (endianness flags))
+  x)
+(rule (atomic_endian $I16 flags x)
+  (if-let (Endianness.Big) (endianness flags))
+  (if-let (u6_from_u8 shift) (u64_try_into_u8 16))
+  (pulley_xshr32_u_u6 (pulley_bswap32 x) shift))
+(rule (atomic_endian $I32 flags x)
+  (if-let (Endianness.Big) (endianness flags))
+  (pulley_bswap32 x))
+(rule (atomic_endian $I64 flags x)
+  (if-let (Endianness.Big) (endianness flags))
+  (pulley_bswap64 x))
+
 ;;;; Rules for `bswap` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (rule (lower (bswap $I16 a))

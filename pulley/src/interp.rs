@@ -2846,6 +2846,57 @@ impl OpVisitor for Interpreter<'_> {
     }
 }
 
+// Use a single naturally aligned, sequentially consistent operation per
+// access. Splitting wider accesses into bytes would allow tearing.
+macro_rules! atomic_access {
+    ($width:literal, $int:ty, $get:ident, $set:ident, $narrow:expr, $atomic:ident, $load:ident, $load_op:ident, $store:ident, $store_op:ident) => {
+        fn $load(&mut self, dst: XReg, addr: AddrZ) -> ControlFlow<Done> {
+            #[cfg(target_has_atomic = $width)]
+            {
+                use core::sync::atomic::{Ordering, $atomic};
+                // SAFETY: Valid bytecode supplies an in-bounds address or null.
+                let ptr = unsafe { addr.addr::<$int, crate::$load_op>(self)? };
+                if !ptr.cast::<$atomic>().is_aligned() {
+                    return self.done_trap::<crate::$load_op>();
+                }
+                // SAFETY: Bytecode must permit atomic accesses of this width,
+                // and we checked the effective address for alignment above.
+                let atom = unsafe { $atomic::from_ptr(ptr) };
+                let val = <$int>::from_le(atom.load(Ordering::SeqCst));
+                self.state[dst].$set(val.into());
+                ControlFlow::Continue(())
+            }
+            #[cfg(not(target_has_atomic = $width))]
+            {
+                let _ = (addr, dst);
+                self.done_trap_kind::<crate::$load_op>(Some(TrapKind::DisabledOpcode))
+            }
+        }
+
+        fn $store(&mut self, addr: AddrZ, src: XReg) -> ControlFlow<Done> {
+            #[cfg(target_has_atomic = $width)]
+            {
+                use core::sync::atomic::{Ordering, $atomic};
+                // SAFETY: Valid bytecode supplies an in-bounds address or null.
+                let ptr = unsafe { addr.addr::<$int, crate::$store_op>(self)? };
+                if !ptr.cast::<$atomic>().is_aligned() {
+                    return self.done_trap::<crate::$store_op>();
+                }
+                // SAFETY: Same requirements as the corresponding load.
+                let atom = unsafe { $atomic::from_ptr(ptr) };
+                let val: $int = ($narrow)(self.state[src].$get());
+                atom.store(val.to_le(), Ordering::SeqCst);
+                ControlFlow::Continue(())
+            }
+            #[cfg(not(target_has_atomic = $width))]
+            {
+                let _ = (addr, src);
+                self.done_trap_kind::<crate::$store_op>(Some(TrapKind::DisabledOpcode))
+            }
+        }
+    };
+}
+
 impl ExtendedOpVisitor for Interpreter<'_> {
     fn trap(&mut self) -> ControlFlow<Done> {
         self.done_trap::<crate::Trap>()
@@ -2943,6 +2994,55 @@ impl ExtendedOpVisitor for Interpreter<'_> {
         self.state[operands.dst].set_u64(result);
         ControlFlow::Continue(())
     }
+
+    atomic_access!(
+        "8",
+        u8,
+        get_u32,
+        set_u32,
+        |v| v as u8,
+        AtomicU8,
+        xatomic_load8_u32_z,
+        XAtomicLoad8U32Z,
+        xatomic_store8_z,
+        XAtomicStore8Z
+    );
+    atomic_access!(
+        "16",
+        u16,
+        get_u32,
+        set_u32,
+        |v| v as u16,
+        AtomicU16,
+        xatomic_load16le_u32_z,
+        XAtomicLoad16LeU32Z,
+        xatomic_store16le_z,
+        XAtomicStore16LeZ
+    );
+    atomic_access!(
+        "32",
+        u32,
+        get_u32,
+        set_u32,
+        |v| v,
+        AtomicU32,
+        xatomic_load32le_z,
+        XAtomicLoad32LeZ,
+        xatomic_store32le_z,
+        XAtomicStore32LeZ
+    );
+    atomic_access!(
+        "64",
+        u64,
+        get_u64,
+        set_u64,
+        |v| v,
+        AtomicU64,
+        xatomic_load64le_z,
+        XAtomicLoad64LeZ,
+        xatomic_store64le_z,
+        XAtomicStore64LeZ
+    );
 
     // =========================================================================
     // o32 addressing modes for big-endian X-registers
