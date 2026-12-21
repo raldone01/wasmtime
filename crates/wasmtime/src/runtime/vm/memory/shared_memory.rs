@@ -1,6 +1,10 @@
 use crate::Engine;
 use crate::prelude::*;
-use crate::runtime::vm::memory::{LocalMemory, MmapMemory, validate_atomic_addr};
+#[cfg(not(has_virtual_memory))]
+use crate::runtime::vm::memory::MallocMemory;
+#[cfg(has_virtual_memory)]
+use crate::runtime::vm::memory::MmapMemory;
+use crate::runtime::vm::memory::{LocalMemory, validate_atomic_addr};
 use crate::runtime::vm::parking_spot::{ParkingSpot, Waiter};
 use crate::runtime::vm::{self, Memory, ModuleRuntimeInfo, VMMemoryDefinition, WaitResult};
 use std::cell::RefCell;
@@ -43,8 +47,16 @@ impl SharedMemory {
         // Note that without a limiter being passed to `limit_new` this
         // `assert_ready` should never panic.
         let (minimum_bytes, maximum_bytes) = vm::assert_ready(Memory::limit_new(ty, None))?;
-        let mmap_memory = MmapMemory::new(ty, &memory_tunables, minimum_bytes, maximum_bytes)?;
-        let boxed: Box<dyn crate::LinearMemory> = try_new::<Box<_>>(mmap_memory)?;
+        #[cfg(has_virtual_memory)]
+        let allocation = MmapMemory::new(ty, &memory_tunables, minimum_bytes, maximum_bytes)?;
+        #[cfg(not(has_virtual_memory))]
+        let allocation = MallocMemory::new(
+            ty,
+            &memory_tunables,
+            minimum_bytes,
+            Some(maximum_bytes.context("shared memory maximum exceeds the host address space")?),
+        )?;
+        let boxed: Box<dyn crate::LinearMemory> = try_new::<Box<_>>(allocation)?;
         Self::wrap(
             engine,
             ty,

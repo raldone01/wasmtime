@@ -27,6 +27,7 @@ impl MallocMemory {
         _ty: &wasmtime_environ::Memory,
         memory_tunables: &MemoryTunables<'_>,
         minimum: usize,
+        preallocated_bytes: Option<usize>,
     ) -> Result<Self> {
         if memory_tunables.guard_size() > 0 {
             bail!("malloc memory is only compatible if guard pages aren't used");
@@ -38,8 +39,21 @@ impl MallocMemory {
             bail!("malloc memory cannot be used with CoW images");
         }
 
-        let initial_allocation_byte_size = minimum
-            .checked_add(memory_tunables.reservation_for_growth().try_into()?)
+        // Preallocation initializes the full requested size up front. Only
+        // the minimum is visible until grow_to exposes the remaining bytes.
+        let (initialized, extra) = if let Some(bytes) = preallocated_bytes {
+            if bytes < minimum {
+                bail!("preallocated size is smaller than the memory minimum");
+            }
+            (bytes, 0)
+        } else {
+            (
+                minimum,
+                memory_tunables.reservation_for_growth().try_into()?,
+            )
+        };
+        let initial_allocation_byte_size = initialized
+            .checked_add(extra)
             .context("memory allocation size too large")?;
 
         let initial_allocation_len = byte_size_to_element_len(initial_allocation_byte_size);
@@ -47,14 +61,10 @@ impl MallocMemory {
         storage
             .try_reserve(initial_allocation_len)
             .with_context(|| {
-                format!(
-                    "failed to allocate {initial_allocation_byte_size:#x} \
-                     bytes ({minimum:#x} minimum + {:#x} memory_reservation_for_growth)",
-                    memory_tunables.reservation_for_growth(),
-                )
+                format!("failed to allocate {initial_allocation_byte_size:#x} bytes")
             })?;
 
-        let initial_len = byte_size_to_element_len(minimum);
+        let initial_len = byte_size_to_element_len(initialized);
         if initial_len > 0 {
             grow_storage_to(&mut storage, initial_len);
         }
@@ -165,9 +175,7 @@ mod tests {
     use super::*;
     use wasmtime_environ::{MemoryKind, Tunables};
 
-    // This is currently required by the constructor but otherwise ignored in
-    // the creation of a `MallocMemory`, so just have a single one used in
-    // tests below.
+    // Unshared memory used by the tests below.
     const TY: wasmtime_environ::Memory = wasmtime_environ::Memory {
         idx_type: wasmtime_environ::IndexType::I32,
         limits: wasmtime_environ::Limits { min: 0, max: None },
@@ -189,7 +197,7 @@ mod tests {
     fn simple() {
         let t = tunables();
         let mt = MemoryTunables::new(&t, MemoryKind::LinearMemory);
-        let mut memory = MallocMemory::new(&TY, &mt, 10).unwrap();
+        let mut memory = MallocMemory::new(&TY, &mt, 10, None).unwrap();
         assert_eq!(memory.storage.len(), 1);
         assert_valid(&memory);
 
@@ -211,13 +219,53 @@ mod tests {
     }
 
     #[test]
+    fn shared_memory_grows_in_place() {
+        let ty = wasmtime_environ::Memory {
+            shared: true,
+            limits: wasmtime_environ::Limits {
+                min: 0,
+                max: Some(2),
+            },
+            ..TY
+        };
+        let t = Tunables {
+            memory_reservation_for_growth: 1 << 20,
+            ..tunables()
+        };
+        let mt = MemoryTunables::new(&t, MemoryKind::LinearMemory);
+        let maximum = usize::try_from(ty.maximum_byte_size().unwrap()).unwrap();
+        let mut memory = MallocMemory::new(&ty, &mt, 0, Some(maximum)).unwrap();
+        let base = memory.as_ptr();
+        let page = ty.page_size() as usize;
+
+        assert_eq!(memory.byte_size(), 0);
+        assert_eq!(memory.byte_capacity(), 2 * page);
+        assert_eq!(mem::size_of_val(memory.storage.as_slice()), 2 * page);
+        assert_valid(&memory);
+
+        for size in [page, 2 * page] {
+            memory.grow_to(size).unwrap();
+            assert_eq!(memory.byte_size(), size);
+            assert_eq!(memory.as_ptr(), base);
+            assert_valid(&memory);
+        }
+    }
+
+    #[test]
+    fn preallocation_below_minimum_is_rejected() {
+        let t = tunables();
+        let mt = MemoryTunables::new(&t, MemoryKind::LinearMemory);
+        assert!(MallocMemory::new(&TY, &mt, 10, Some(9)).is_err());
+    }
+
+    #[test]
     fn reservation_not_initialized() {
         let t = Tunables {
             memory_reservation_for_growth: 1 << 20,
             ..tunables()
         };
         let mt = MemoryTunables::new(&t, MemoryKind::LinearMemory);
-        let mut memory = MallocMemory::new(&TY, &mt, 10).unwrap();
+        let mut memory = MallocMemory::new(&TY, &mt, 10, None).unwrap();
         assert_eq!(memory.storage.len(), 1);
         assert_eq!(
             memory.storage.capacity(),

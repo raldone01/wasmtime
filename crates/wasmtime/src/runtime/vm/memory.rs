@@ -140,15 +140,14 @@ unsafe impl MemoryCreator for DefaultMemoryCreator {
             );
         }
 
-        // MallocMemory does not have a maximum. This path is only possible when no initial
-        // reservation was requested, in which case memory cannot move, or if virtual memory is
-        // unavailable, in which case none of the usual optimizations are possible and this value
-        // can be ignored.
-        let _ = maximum;
-        Ok(
-            try_new::<Box<_>>(MallocMemory::new(ty, memory_tunables, minimum)?)?
-                as Box<dyn LinearMemory>,
-        )
+        // Shared memory must grow without relocating its base pointer.
+        let preallocated_bytes = if ty.shared {
+            Some(maximum.context("shared memory maximum exceeds the host address space")?)
+        } else {
+            None
+        };
+        let allocation = MallocMemory::new(ty, memory_tunables, minimum, preallocated_bytes)?;
+        Ok(try_new::<Box<_>>(allocation)? as Box<dyn LinearMemory>)
     }
 }
 
@@ -643,7 +642,11 @@ impl LocalMemory {
             if !self.memory_may_move {
                 let mut capacity = self.alloc.byte_capacity();
                 let min = self.ty.minimum_byte_size().unwrap_or(u64::MAX);
-                if min <= u64::try_from(self.memory_reservation).unwrap() {
+                // Without virtual memory, shared allocations reserve their full maximum
+                // in the allocator instead of using the virtual-memory reservation.
+                if cfg!(has_virtual_memory)
+                    && min <= u64::try_from(self.memory_reservation).unwrap()
+                {
                     capacity = capacity.min(self.memory_reservation);
                 }
                 if new_byte_size > capacity {
